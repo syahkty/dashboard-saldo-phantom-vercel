@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { type PointerEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import type { DashboardData } from "@/lib/types";
 import { fmtDateTime, fmtDelta, fmtIdr, fmtUsdt, shortAddress } from "@/lib/format";
@@ -42,17 +42,50 @@ function GhostMark({ size = 26 }: { size?: number }) {
 
 interface ChartPoint {
   label: string;
+  fullTime: string;
   total: number;
+  ts: number;
 }
+
+type TimeRange = "24H" | "7D" | "30D" | "ALL";
 
 // Titik tercatat sebelum Supabase terhubung (dari catatan saldo Mystyc),
 // dipakai hanya untuk grafik awal; titik terakhir selalu saldo live saat ini.
 const RECORDED_POINTS: ChartPoint[] = [
-  { label: "24 Des", total: 2.137626 },
-  { label: "25 Des", total: 3.217626 },
+  { label: "24 Des", fullTime: "24 Des · Catatan awal", total: 2.137626, ts: 0 },
+  { label: "25 Des", fullTime: "25 Des · Catatan awal", total: 3.217626, ts: 1 },
 ];
 
+// Konversi deret titik menjadi kurva halus (Catmull-Rom -> Cubic Bezier) seperti grafik Phantom.
+function buildSmoothPath(pts: { x: number; y: number }[]): string {
+  if (pts.length === 0) return "";
+  if (pts.length === 1) return `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+  if (pts.length === 2) {
+    const mx = ((pts[0].x + pts[1].x) / 2).toFixed(1);
+    return `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)} C${mx},${pts[0].y.toFixed(1)} ${mx},${pts[1].y.toFixed(1)} ${pts[1].x.toFixed(1)},${pts[1].y.toFixed(1)}`;
+  }
+
+  let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(i - 1, 0)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(i + 2, pts.length - 1)];
+
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+
+    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
 function BalanceChart({ data }: { data: DashboardData }) {
+  const [range, setRange] = useState<TimeRange>("ALL");
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
   const historyPoints: ChartPoint[] = [...data.history]
     .reverse()
     .map((h) => ({
@@ -61,74 +94,183 @@ function BalanceChart({ data }: { data: DashboardData }) {
         month: "short",
         timeZone: "Asia/Makassar",
       }),
+      fullTime: fmtDateTime(h.checked_at),
       total: h.total_usdt,
+      ts: new Date(h.checked_at).getTime(),
     }));
 
   const usingHistory = historyPoints.length >= 2;
-  const points: ChartPoint[] = usingHistory
+  const allPoints: ChartPoint[] = usingHistory
     ? historyPoints
-    : [...RECORDED_POINTS, { label: "Sekarang", total: data.totalUsdt }];
+    : [
+        ...RECORDED_POINTS,
+        {
+          label: "Sekarang",
+          fullTime: fmtDateTime(data.checkedAt),
+          total: data.totalUsdt,
+          ts: new Date(data.checkedAt).getTime(),
+        },
+      ];
+
+  let points = allPoints;
+  if (usingHistory && range !== "ALL") {
+    const now = allPoints[allPoints.length - 1].ts;
+    const ms =
+      range === "24H"
+        ? 24 * 60 * 60 * 1000
+        : range === "7D"
+          ? 7 * 24 * 60 * 60 * 1000
+          : 30 * 24 * 60 * 60 * 1000;
+    const filtered = allPoints.filter((p) => p.ts >= now - ms);
+    if (filtered.length >= 2) {
+      points = filtered;
+    } else if (allPoints.length >= 2) {
+      points = allPoints.slice(-2);
+    }
+  }
 
   const W = 560;
-  const H = 180;
-  const PAD_X = 14;
-  const PAD_TOP = 18;
-  const PAD_BOTTOM = 14;
+  const H = 172;
+  const PAD_X = 10;
+  const PAD_TOP = 16;
+  const PAD_BOTTOM = 16;
   const values = points.map((p) => p.total);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const span = max - min || 1;
-  const lo = min - span * 0.18;
-  const hi = max + span * 0.18;
+  const span = max - min || Math.max(max * 0.05, 0.01);
+  const lo = min - span * 0.16;
+  const hi = max + span * 0.16;
 
-  const x = (i: number) => PAD_X + (i * (W - PAD_X * 2)) / Math.max(points.length - 1, 1);
-  const y = (v: number) => PAD_TOP + ((hi - v) / (hi - lo)) * (H - PAD_TOP - PAD_BOTTOM);
+  const getX = (i: number) => PAD_X + (i * (W - PAD_X * 2)) / Math.max(points.length - 1, 1);
+  const getY = (v: number) => PAD_TOP + ((hi - v) / (hi - lo)) * (H - PAD_TOP - PAD_BOTTOM);
 
-  const line = points.map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(p.total).toFixed(1)}`).join(" ");
-  const area = `${line} L${x(points.length - 1).toFixed(1)},${H} L${x(0).toFixed(1)},${H} Z`;
-  const last = points[points.length - 1];
+  const coords = points.map((p, i) => ({ x: getX(i), y: getY(p.total) }));
+  const line = buildSmoothPath(coords);
+  const area = `${line} L${coords[coords.length - 1].x.toFixed(1)},${H} L${coords[0].x.toFixed(1)},${H} Z`;
+
   const first = points[0];
+  const last = points[points.length - 1];
+  const activeIdx = hoverIdx !== null && hoverIdx < points.length ? hoverIdx : points.length - 1;
+  const active = points[activeIdx];
+  const activeCoord = coords[activeIdx];
+
+  const diff = active.total - first.total;
+  const pct = first.total > 0 ? (diff / first.total) * 100 : 0;
+  const isUp = last.total >= first.total;
+  const activeUp = diff >= 0;
+  const strokeColor = isUp ? "#0a9d63" : "#d64545";
+  const baselineY = getY(first.total);
+
+  function handlePointer(e: PointerEvent<SVGSVGElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const relX = ((e.clientX - rect.left) / rect.width) * W;
+    let nearest = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < coords.length; i++) {
+      const d = Math.abs(coords[i].x - relX);
+      if (d < bestDist) {
+        bestDist = d;
+        nearest = i;
+      }
+    }
+    setHoverIdx(nearest);
+  }
 
   return (
-    <section className="card chart-card">
-      <div className="chart-head">
-        <span className="chart-title">Perkembangan saldo</span>
-        <span className="chart-sub">
-          {usingHistory ? "Dari riwayat pengecekan" : "Dari catatan terakhir + saldo live"}
-        </span>
+    <section className="card chart-card phantom-chart-card">
+      <div className="phantom-chart-top">
+        <div>
+          <div className="phantom-chart-val">{fmtUsdt(active.total)} USDT</div>
+          <div className="phantom-chart-sub">
+            <span className={`phantom-pill ${activeUp ? "up" : "down"}`}>
+              {diff >= 0 ? "+" : ""}
+              {fmtUsdt(diff)} ({diff >= 0 ? "+" : ""}
+              {pct.toFixed(2)}%)
+            </span>
+            <span className="phantom-chart-time">{active.fullTime}</span>
+          </div>
+        </div>
+        <div className="phantom-ranges" role="tablist" aria-label="Rentang waktu grafik">
+          {(
+            [
+              ["24H", "24J"],
+              ["7D", "7H"],
+              ["30D", "30H"],
+              ["ALL", "Semua"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={range === key}
+              className={`phantom-range-btn${range === key ? " active" : ""}`}
+              onClick={() => {
+                setRange(key);
+                setHoverIdx(null);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
-      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Grafik perkembangan total saldo USDT">
+
+      <svg
+        className="chart-svg phantom-chart-svg"
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label="Grafik perkembangan total saldo USDT bergaya Phantom"
+        onPointerMove={handlePointer}
+        onPointerDown={handlePointer}
+        onPointerLeave={() => setHoverIdx(null)}
+      >
         <defs>
-          <linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#8a6bff" stopOpacity="0.38" />
-            <stop offset="100%" stopColor="#8a6bff" stopOpacity="0.02" />
+          <linearGradient id="phantomFillUp" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#0a9d63" stopOpacity="0.26" />
+            <stop offset="100%" stopColor="#0a9d63" stopOpacity="0.0" />
           </linearGradient>
-          <linearGradient id="chartLine" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#9a7bff" />
-            <stop offset="100%" stopColor="#5638d6" />
+          <linearGradient id="phantomFillDown" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#d64545" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#d64545" stopOpacity="0.0" />
           </linearGradient>
         </defs>
-        <path d={area} fill="url(#chartFill)" />
-        <path d={line} fill="none" stroke="url(#chartLine)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-        {points.map((p, i) => (
-          <circle
-            key={i}
-            cx={x(i)}
-            cy={y(p.total)}
-            r={i === points.length - 1 ? 6 : 4}
-            fill="#fff"
-            stroke="#6c4cf1"
-            strokeWidth="3"
+
+        <line
+          x1={PAD_X}
+          y1={baselineY}
+          x2={W - PAD_X}
+          y2={baselineY}
+          stroke="#c9c4df"
+          strokeWidth="1.2"
+          strokeDasharray="4 4"
+        />
+
+        <path d={area} fill={isUp ? "url(#phantomFillUp)" : "url(#phantomFillDown)"} />
+        <path d={line} fill="none" stroke={strokeColor} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+
+        {hoverIdx !== null && (
+          <line
+            x1={activeCoord.x}
+            y1={PAD_TOP - 6}
+            x2={activeCoord.x}
+            y2={H - PAD_BOTTOM + 6}
+            stroke={strokeColor}
+            strokeOpacity="0.4"
+            strokeWidth="1.5"
+            strokeDasharray="3 3"
           />
-        ))}
+        )}
+
+        <circle cx={activeCoord.x} cy={activeCoord.y} r="9" fill={strokeColor} fillOpacity="0.18" />
+        <circle cx={activeCoord.x} cy={activeCoord.y} r="4.5" fill={strokeColor} stroke="#fff" strokeWidth="2" />
       </svg>
+
       <div className="chart-labels">
-        <span>
-          {first.label} · {fmtUsdt(first.total)} USDT
-        </span>
-        <span>
-          {last.label} · {fmtUsdt(last.total)} USDT
-        </span>
+        <span>{first.label}</span>
+        <span>{usingHistory ? "Geser grafik untuk lihat titik" : "Catatan awal · Saldo live"}</span>
+        <span>{last.label}</span>
       </div>
     </section>
   );

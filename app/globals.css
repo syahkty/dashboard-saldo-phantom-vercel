@@ -171,6 +171,74 @@ a:hover { text-decoration: underline; }
 .chart-labels span { white-space: nowrap; }
 .chart-empty { color: var(--muted); font-size: 0.9rem; line-height: 1.55; margin: 6px 0 10px; }
 
+.phantom-chart-card { padding: 18px 18px 14px; }
+.phantom-chart-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.phantom-chart-val {
+  font-size: 1.32rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.phantom-chart-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.phantom-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.phantom-pill.up { color: var(--green); background: var(--green-soft); }
+.phantom-pill.down { color: var(--red); background: var(--red-soft); }
+.phantom-chart-time {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.phantom-ranges {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--bg-soft);
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+.phantom-range-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.phantom-range-btn:hover { color: var(--text); }
+.phantom-range-btn.active {
+  background: var(--card);
+  color: var(--accent-dark);
+  box-shadow: 0 2px 6px rgba(80, 60, 160, 0.12);
+}
+.phantom-chart-svg {
+  touch-action: none;
+  cursor: crosshair;
+}
+
 /* ---------- Owner sections ---------- */
 .owner-head {
   display: flex; align-items: center; justify-content: space-between;
