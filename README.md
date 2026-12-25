@@ -123,5 +123,6 @@ Buka `http://localhost:3000`.
   lain, lalu redeploy. Sesi login lama tetap berlaku sampai 7 hari;
   untuk memutus semua sesi sekaligus, ganti juga `SESSION_SECRET`.
 - Jangan membagikan tautan `/admin` beserta kata sandinya ke siapa pun.
+- Jangan pernah mengunggah file `.env.local` ke repositori GitHub.
 - Alamat publik aman dibagikan; recovery phrase/private key tidak akan
   pernah diminta oleh dashboard ini.
